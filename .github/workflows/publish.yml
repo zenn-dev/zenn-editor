@@ -107,7 +107,7 @@ jobs:
 
       - name: '[main] Create release'
         if: github.ref_name == 'main'
-        uses: release-drafter/release-drafter@978bb0b30c5ee8cdd332ced253758157150d43f0 # v7.10.0
+        uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
         with:
           version: ${{ env.RELEASED_PACKAGE_VERSION }}
           name: ${{ env.RELEASED_PACKAGE_VERSION }}
@@ -118,7 +118,7 @@ jobs:
 
       - name: '[canary] Create release'
         if: github.ref_name == 'canary'
-        uses: release-drafter/release-drafter@978bb0b30c5ee8cdd332ced253758157150d43f0 # v7.10.0
+        uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
         with:
           version: ${{ env.RELEASED_PACKAGE_VERSION }}
           name: ${{ env.RELEASED_PACKAGE_VERSION }}
