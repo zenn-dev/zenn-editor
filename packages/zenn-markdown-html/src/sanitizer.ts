@@ -42,6 +42,7 @@ const tags = [
   'thead',
   'tr',
   'ul',
+  'video',
 ];
 
 const attributes = {
@@ -107,6 +108,7 @@ const attributes = {
   thead: ['class', 'data-line'],
   tr: ['class', 'data-line'],
   ul: ['class', 'data-line'],
+  video: ['controls', 'playsinline', 'preload', 'src'],
 };
 
 export const sanitize = (html: string) =>

@@ -7,7 +7,7 @@ Command:
   zenn list:articles  記事の一覧を表示
   zenn list:books     本の一覧を表示
   zenn scrap          Public API経由でScrapを操作
-  zenn file           Public API経由で画像・音声を管理
+  zenn file           Public API経由で画像・音声・動画を管理
   zenn image          （非推奨）zenn file --type image を利用してください
   zenn --version, -v  zenn-cliのバージョンを表示
   zenn --help, -h     ヘルプ
@@ -314,24 +314,26 @@ Example:
 
 export const fileHelpText = `
 Command:
-  zenn file           Public API経由でMarkdown用の画像・音声を管理
-                      （convertはAPIを使わず、手元で音声を変換します）
+  zenn file           Public API経由でMarkdown用の画像・音声・動画を管理
+                      （convertはAPIを使わず、手元で音声・動画を変換します）
 
 Usage:
-  npx zenn file upload FILE --type image|audio --confirm-public [--machine-readable]
-  npx zenn file list --type image|audio [--page NUMBER] [--count NUMBER] [--machine-readable]
-  npx zenn file delete FILE_ID --type image|audio --yes [--machine-readable]
-  npx zenn file convert FILE [--output PATH] [--force] [--machine-readable]
+  npx zenn file upload FILE --type image|audio|video --confirm-public [--machine-readable]
+  npx zenn file list --type image|audio|video [--page NUMBER] [--count NUMBER] [--machine-readable]
+  npx zenn file delete FILE_ID --type image|audio|video --yes [--machine-readable]
+  npx zenn file convert FILE [--type audio|video] [--output PATH] [--force] [--machine-readable]
 
 Options:
-  --type               ファイルの種類。image または audio（必須。拡張子や中身からは推測しません）
-                       convertは音声だけに対応するため省略できます
+  --type               ファイルの種類。image、audio、video のいずれか（必須。拡張子や中身からは推測しません）
+                       convertは audio と video に対応し、省略すると audio として扱います
   --confirm-public     ファイルが公開URLで配信され、機密情報・個人情報を含まないことを確認する（必須）
-                       音声では、自分以外の人の声や第三者が権利を持つ音源を含まないことも確認する
+                       音声・動画では、自分以外の人の姿や声、第三者が権利を持つ映像・音源を
+                       含まないことも確認する
   --page               一覧のページ番号（1以上、既定1）
   --count              一覧の取得件数（1～100、既定50）
   --yes                ファイル削除を確認する（必須）
-  --output PATH        convertの出力先（.m4a）。既定は files/<入力ファイル名>.m4a
+  --output PATH        convertの出力先。既定は、音声が files/<入力ファイル名>.m4a、
+                       動画が files/<入力ファイル名>.mp4（拡張子は変えられません）
   --force              convertで既にある出力先を上書きする（入力と同じファイルには書き出せません）
   --machine-readable   結果をJSON1行で表示
   --dangerously-skip-ai-scan  uploadのAI scanをスキップ
@@ -347,8 +349,8 @@ Environment:
   AI scanのプロバイダー・モデル・APIキーの設定は npx zenn scrap --help を参照してください
 
 Output:
-  uploadの--machine-readableは id・type・url・size・created_at（音声は duration_ms も）を
-  持つJSONを表示します。deleteは {"deleted":true,"type":"audio","id":123} の形式です。
+  uploadの--machine-readableは id・type・url・size・created_at（音声は duration_ms、
+  動画は duration_ms・width・height も）を持つJSONを表示します。deleteは {"deleted":true,"type":"audio","id":123} の形式です。
   IDは種類ごとに採番されるため、deleteでも--typeを省略できません。
   convertは {"path":"/…/files/voice.m4a","size":12345,"converted":true,"trimmed":false} の形式です。
   convertの注意は標準エラーに表示します。内容の確認は呼び出し側で行ってください。
@@ -367,6 +369,9 @@ AI scan:
   ほかのプロバイダーやモデルでは検査できません。変換後の音声（m4a）を送信します。
   検査するのは話されている内容で、検知漏れがありえます。話者の声そのものや
   音楽などの権利は検査しないため、公開してよい内容かは必ず自分で確認してください。
+  動画: AI scanには対応していません。AI scanが有効な場合、動画はアップロードせずに
+  終了します。内容を自分で確認したうえで --dangerously-skip-ai-scan を指定してください
+  （ZENN_CLI_FORCE_SAFE=true の場合はアップロードできません）。
 
 Audio:
   音声は約30秒以内・640KB以下のm4a（AAC）としてアップロードします。
@@ -402,6 +407,25 @@ Audio (files/):
   音声は段階的に提供中のため、利用できないアカウントでは files の音声は取り込まれず、
   本文には音声が見つからない旨が表示されます。
 
+Video:
+  動画は30秒以内・8MB以下のMP4（H.264の映像1本と、AACの音声1本まで。長辺1280px・
+  30fps以内）としてアップロードします。
+  - 条件を満たすMP4は、映像・音声を再エンコードせずに送信します。
+  - それ以外の動画（MP4・MOV・WebM・MKV・AVI、1GB以下）は、PATHにある ffmpeg で
+    先頭30秒を変換して送信します。ffmpeg（libx264に対応したもの）を別途インストール
+    してください（macOS: brew install ffmpeg など）。30秒を超える部分、2本目以降の
+    映像・音声、字幕は送信しません。
+  ファイルに付いたメタデータ（タイトル・位置情報・作成日時など）と、元のファイル名は
+  送信しません。映像に映っているものと音声はそのまま残ります。再エンコードしない場合は、
+  映像・音声のデータの中に機器やエンコーダが埋め込んだ情報も残ります。
+  音声を聞けない読者や映像を見られない読者のために、動画の内容は本文にも文章で
+  書くことをおすすめします。
+  動画アップロードは段階的に提供中のため、利用できないアカウントがあります。
+  アップロードした動画は、本文に @[video](URL) と書くと埋め込めます。
+  files ディレクトリに置く動画は zenn file convert --type video で作り、本文から
+  @[video](/files/<ファイル名>.mp4) で参照します。注意点は上の Audio (files/) と同じで、
+  公開リポジトリではpushした時点で公開され、削除しても履歴に残ります。
+
 Notice:
   画像はJPEG、PNG、GIF、WebP形式の3MB以下に対応します。
   アップロード後は公開URLで配信され、URLを知る人が閲覧できます。APIの利用には
@@ -415,4 +439,6 @@ Example:
   npx zenn file delete 123 --type audio --yes
   npx zenn file convert ./voice.wav
   npx zenn file convert ./memo.m4a --output ./files/memo.m4a --force
+  npx zenn file upload ./demo.mov --type video --confirm-public
+  npx zenn file convert ./demo.mov --type video
 `;
