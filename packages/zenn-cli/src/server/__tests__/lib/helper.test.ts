@@ -226,6 +226,66 @@ describe('completeHtml() のテスト', () => {
     );
   });
 
+  describe('動画の検証', () => {
+    const videoHtml = (src: string) =>
+      `<span class="embed-block embed-video"><video controls preload="metadata" playsinline src="${src}"></video></span>`;
+
+    function withVideoFile(name: string, size: number, run: () => void) {
+      const filepath = path.join(fixtureDirPath, 'files', name);
+      fs.writeFileSync(filepath, Buffer.alloc(size));
+      try {
+        run();
+      } finally {
+        fs.unlinkSync(filepath);
+      }
+    }
+
+    test('src の値が URL なら検証しない', () => {
+      const html = helper.completeHtml(
+        videoHtml('https://example.com/video/a.mp4')
+      );
+      expect(html).toContain('<video');
+      expect(html).not.toContain('data-body-error');
+    });
+
+    test('ちょうど 8MB の動画は検証に成功する', () => {
+      withVideoFile('just-8mb.mp4', 8 * 1024 * 1024, () => {
+        const html = helper.completeHtml(videoHtml('/files/just-8mb.mp4'));
+        expect(html).toContain('<video');
+        expect(html).not.toContain('data-body-error');
+      });
+    });
+
+    test('8MB を超える動画はエラーを出力する', () => {
+      withVideoFile('too-large.mp4', 8 * 1024 * 1024 + 1, () => {
+        const html = helper.completeHtml(videoHtml('/files/too-large.mp4'));
+        expect(html).not.toContain('<video');
+        expect(html).toContain('8MB以内');
+      });
+    });
+
+    test('files ディレクトリにない動画はエラーを出力する', () => {
+      const html = helper.completeHtml(videoHtml('/files/notexist.mp4'));
+      expect(html).not.toContain('<video');
+      expect(html).toContain('ファイルが存在しません');
+    });
+
+    test('files の外を指すパスはエラーを出力する', () => {
+      const html = helper.completeHtml(
+        videoHtml('/files/../articles/my-first-post.md')
+      );
+      expect(html).not.toContain('<video');
+      expect(html).toContain('パスが不正です');
+    });
+
+    test('音声の上限（640KB）は動画に適用しない', () => {
+      withVideoFile('small.mp4', 640 * 1024 + 1, () => {
+        const html = helper.completeHtml(videoHtml('/files/small.mp4'));
+        expect(html).toContain('<video');
+      });
+    });
+  });
+
   describe('音声の検証', () => {
     const audioHtml = (src: string) =>
       `<span class="embed-block embed-audio"><audio controls preload="metadata" src="${src}"></audio></span>`;

@@ -15,7 +15,9 @@ import {
   isJsfiddleUrl,
   isBlueprintUEUrl,
   isZennAudioUrl,
+  isZennVideoUrl,
   normalizeLocalAudioPath,
+  normalizeLocalVideoPath,
   convertToFigmaEmbedUrl,
   isValidHttpUrl,
   isDocswellUrl,
@@ -37,6 +39,7 @@ export type EmbedType =
   | 'blueprintue'
   | 'figma'
   | 'audio'
+  | 'video'
   | 'card'
   | 'gist'
   | 'github'
@@ -178,6 +181,22 @@ export const embedGenerators: Readonly<EmbedGeneratorList> = {
     return `<span class="embed-block embed-audio"><audio controls preload="metadata" src="${sanitizeEmbedToken(
       localPath ?? str
     )}"></audio></span>`;
+  },
+  video(str, options) {
+    // 動画を表示する場所は呼び出し側が決めるため、有効にしたときだけ <video> を出力する
+    if (!options?.videoEmbed) {
+      return isValidHttpUrl(str) ? generateFallbackLink(str) : 'URLが不正です';
+    }
+    // 相対パスは、呼び出し側が差し替えるか配信する場合にだけ出力する
+    const localPath = options.videoLocalPaths
+      ? normalizeLocalVideoPath(str)
+      : null;
+    if (!localPath && !isZennVideoUrl(str, options.videoOrigins))
+      return 'Zennにアップロードした動画のURLを指定してください';
+    // playsinline は、iOS の Safari が再生時に全画面へ切り替えないようにするため
+    return `<span class="embed-block embed-video"><video controls preload="metadata" playsinline src="${sanitizeEmbedToken(
+      localPath ?? str
+    )}"></video></span>`;
   },
 
   // 以下は埋め込みサーバーが絡む要素。

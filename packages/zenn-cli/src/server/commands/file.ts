@@ -15,6 +15,7 @@ import {
   AudioInputError,
   prepareAudioForUpload,
 } from '../lib/audio-convert';
+import { prepareVideoForUpload, VideoInputError } from '../lib/video-convert';
 import { CliExecFn } from '../types';
 import {
   fileHelpText,
@@ -62,6 +63,7 @@ class FileInputError extends Error {}
 const typeLabels: Record<PublicFileType, string> = {
   image: '画像',
   audio: '音声',
+  video: '動画',
 };
 
 function fail(message: string) {
@@ -83,8 +85,8 @@ function resolveType(
   value: string | undefined
 ): PublicFileType | undefined {
   if (variant === 'image') return 'image';
-  if (value === 'image' || value === 'audio') return value;
-  fail('--type に image または audio を指定してください');
+  if (value === 'image' || value === 'audio' || value === 'video') return value;
+  fail('--type に image、audio、video のいずれかを指定してください');
   return undefined;
 }
 
@@ -112,7 +114,7 @@ function imageContentType(bytes: Uint8Array) {
 }
 
 async function readSourceFile(
-  type: PublicFileType,
+  type: 'image' | 'audio',
   filePath: string
 ): Promise<Buffer> {
   const label = typeLabels[type];
@@ -148,8 +150,26 @@ async function readUploadFile(
   type: PublicFileType,
   filePath: string
 ): Promise<UploadTarget> {
-  const bytes = await readSourceFile(type, filePath);
   const filename = path.basename(filePath);
+  if (type === 'video') {
+    // 動画は大きいため、ここでは読み込まずにパスのまま変換へ渡す
+    const video = await prepareVideoForUpload(filePath);
+    if (video.converted) {
+      Log.warn(
+        video.trimmed
+          ? '動画の先頭30秒をH.264（mp4）へ変換しました。30秒を超える部分はアップロードしません'
+          : '動画をH.264（mp4）へ変換しました'
+      );
+    }
+    return {
+      bytes: Buffer.from(video.bytes),
+      contentType: video.contentType,
+      // 元のファイル名（個人名や撮影日時を含みうる）は送らない
+      filename: 'video.mp4',
+    };
+  }
+
+  const bytes = await readSourceFile(type, filePath);
   if (type === 'image') {
     return { bytes, contentType: imageContentType(bytes), filename };
   }
@@ -171,7 +191,8 @@ async function readUploadFile(
   };
 }
 
-// 画像と音声のどちらも、アップロードする内容そのもの（音声は変換後）を検査する
+// 画像と音声は、アップロードする内容そのもの（音声は変換後）を検査する。
+// 動画は検査できないため、AI scanが有効ならアップロードしない
 async function runAiScan(
   type: PublicFileType,
   target: UploadTarget,
@@ -192,6 +213,12 @@ async function runAiScan(
         : `AI scanは無効です。${label}をAIプロバイダーへ送信しません`
     );
     return;
+  }
+
+  if (type === 'video') {
+    throw new ScrapAiScanError(
+      '動画のAI scanには対応していません。未検査の動画をアップロードしないため終了します。内容を自分で確認したうえでアップロードする場合は --dangerously-skip-ai-scan を指定してください'
+    );
   }
 
   const config = getScrapAiConfiguration();
@@ -232,6 +259,9 @@ function apiErrorMessage(
   if (error.code === 'audio_upload_unavailable') {
     return `音声アップロードは段階的に提供中のため、このアカウントではまだ利用できません${code}`;
   }
+  if (error.code === 'video_upload_unavailable') {
+    return `動画アップロードは段階的に提供中のため、このアカウントではまだ利用できません${code}`;
+  }
   if (error.kind === 'validation') {
     if (operation !== 'upload') return `リクエスト値を確認してください${code}`;
     const hint = type === 'audio' ? `。${AUDIO_CONVERSION_HINT}` : '';
@@ -254,6 +284,7 @@ function showError(
   } else if (
     error instanceof FileInputError ||
     error instanceof AudioInputError ||
+    error instanceof VideoInputError ||
     error instanceof ScrapAiScanError ||
     error instanceof ScrapScanConfigurationError
   ) {
@@ -307,6 +338,11 @@ async function upload(variant: Variant, argv: string[]) {
         '声は話者を識別しうる情報です。自分以外の人の声や、第三者が権利を持つ音源を含まないことを確認してください'
       );
     }
+    if (type === 'video') {
+      Log.warn(
+        '動画に映る人や声は個人を識別しうる情報です。自分以外の人の姿や声、画面に映った機密情報や個人情報、第三者が権利を持つ映像・音源を含まないことを確認してください'
+      );
+    }
     await runAiScan(
       type,
       target,
@@ -332,6 +368,9 @@ async function upload(variant: Variant, argv: string[]) {
       console.log(result.url);
       if (type === 'audio') {
         console.log(`本文には @[audio](${result.url}) と書くと埋め込めます`);
+      }
+      if (type === 'video') {
+        console.log(`本文には @[video](${result.url}) と書くと埋め込めます`);
       }
     }
   } catch (error) {
@@ -431,7 +470,7 @@ async function remove(variant: Variant, argv: string[]) {
     Log.warn(
       type === 'image'
         ? '画像を削除すると参照しているArticle、Book、Scrapなどで表示できなくなります'
-        : '音声を削除すると参照しているArticle、Bookで再生できなくなります'
+        : `${label}を削除すると参照しているArticle、Bookで再生できなくなります`
     );
     if (variant === 'image') {
       await deleteImage(id);
@@ -516,7 +555,7 @@ async function writeOutput(
   }
 }
 
-// `files/` に置く音声を、アップロードするときと同じ形のm4aにして書き出す。アップロードはしない
+// `files/` に置く音声・動画を、アップロードするときと同じ形のm4a・mp4にして書き出す。アップロードはしない
 async function convert(argv: string[]) {
   let args;
   try {
@@ -537,14 +576,17 @@ async function convert(argv: string[]) {
     return;
   }
   if (args['--help']) return console.log(fileHelpText);
-  const type = args['--type'];
-  if (type !== undefined && type !== 'audio') {
+  // 省略した場合は、従来どおり音声として扱う
+  const type = args['--type'] ?? 'audio';
+  if (type !== 'audio' && type !== 'video') {
     return fail(
-      'convertは音声だけに対応します。--type は省略するか audio を指定してください'
+      'convertは音声と動画に対応します。--type は audio または video を指定してください（省略した場合は audio）'
     );
   }
+  const label = typeLabels[type];
+  const extension = type === 'audio' ? '.m4a' : '.mp4';
   if (args._.length !== 1) {
-    return fail('変換する音声ファイルを1件指定してください');
+    return fail(`変換する${label}ファイルを1件指定してください`);
   }
 
   const inputPath = args._[0];
@@ -553,11 +595,11 @@ async function convert(argv: string[]) {
     args['--output'] ??
       path.join(
         filesDirectory,
-        `${path.basename(inputPath, path.extname(inputPath))}.m4a`
+        `${path.basename(inputPath, path.extname(inputPath))}${extension}`
       )
   );
-  if (!outputPath.endsWith('.m4a')) {
-    return fail('出力先の拡張子は .m4a にしてください');
+  if (!outputPath.endsWith(extension)) {
+    return fail(`出力先の拡張子は ${extension} にしてください`);
   }
 
   try {
@@ -574,10 +616,11 @@ async function convert(argv: string[]) {
       );
     }
 
-    const audio = await prepareAudioForUpload(
-      await readSourceFile('audio', inputPath)
-    );
-    await writeOutput(outputPath, audio.bytes, outputExists);
+    const media =
+      type === 'audio'
+        ? await prepareAudioForUpload(await readSourceFile('audio', inputPath))
+        : await prepareVideoForUpload(inputPath);
+    await writeOutput(outputPath, media.bytes, outputExists);
 
     const relative = path.relative(filesDirectory, outputPath);
     const insideFiles =
@@ -589,14 +632,14 @@ async function convert(argv: string[]) {
       ? relative.split(path.sep)
       : [path.basename(outputPath)];
     const referencePath = `/files/${segments.join('/')}`;
-    // プレビューは `.` で始まる名前の音声を配信しない
+    // プレビューは `.` で始まる名前のファイルを配信しない
     const referenceable = !segments.some(
       (segment) =>
         segment.startsWith('.') || UNREFERENCEABLE_NAME_REGEX.test(segment)
     );
     if (!referenceable) {
       Log.warn(
-        'ファイル名が . で始まるか、% ? # \\ や制御文字を含むため、本文の @[audio](/files/…) では参照できません。ファイル名を変えてください'
+        `ファイル名が . で始まるか、% ? # \\ や制御文字を含むため、本文の @[${type}](/files/…) では参照できません。ファイル名を変えてください`
       );
     }
     if (!insideFiles) {
@@ -605,32 +648,39 @@ async function convert(argv: string[]) {
       );
     }
     Log.warn(
-      'AI scanは行いません。公開リポジトリではpushした時点で音声が公開されます。commit・pushする前に、機密情報や個人情報、自分以外の人の声、第三者が権利を持つ音源を含まないことを確認してください。変換元のファイルはリポジトリに含めないでください'
+      type === 'audio'
+        ? 'AI scanは行いません。公開リポジトリではpushした時点で音声が公開されます。commit・pushする前に、機密情報や個人情報、自分以外の人の声、第三者が権利を持つ音源を含まないことを確認してください。変換元のファイルはリポジトリに含めないでください'
+        : 'AI scanは行いません。公開リポジトリではpushした時点で動画が公開されます。commit・pushする前に、画面に映った機密情報や個人情報、自分以外の人の姿や声、第三者が権利を持つ映像・音源を含まないことを確認してください。変換元のファイルはリポジトリに含めないでください'
     );
 
     const result = {
       path: outputPath,
-      size: audio.bytes.length,
-      converted: audio.converted,
-      trimmed: audio.trimmed,
+      size: media.bytes.length,
+      converted: media.converted,
+      trimmed: media.trimmed,
     };
     if (args['--machine-readable']) {
       console.log(JSON.stringify(result));
       return;
     }
+    const format = type === 'audio' ? 'AAC（m4a）' : 'H.264（mp4）';
     Log.success(
-      audio.trimmed
-        ? '音声の先頭30秒をAAC（m4a）へ変換して書き出しました。30秒を超える部分は含みません'
-        : audio.converted
-          ? '音声をAAC（m4a）へ変換して書き出しました'
-          : '音声を再エンコードせずにm4aへ詰め替えて書き出しました'
+      media.trimmed
+        ? `${label}の先頭30秒を${format}へ変換して書き出しました。30秒を超える部分は含みません`
+        : media.converted
+          ? `${label}を${format}へ変換して書き出しました`
+          : `${label}を再エンコードせずに${extension.slice(1)}へ詰め替えて書き出しました`
     );
     console.log(`${outputPath} (${(result.size / 1024).toFixed(1)}KB)`);
     if (insideFiles && referenceable) {
-      console.log(`本文には @[audio](${referencePath}) と書くと埋め込めます`);
+      console.log(`本文には @[${type}](${referencePath}) と書くと埋め込めます`);
     }
   } catch (error) {
-    if (error instanceof FileInputError || error instanceof AudioInputError) {
+    if (
+      error instanceof FileInputError ||
+      error instanceof AudioInputError ||
+      error instanceof VideoInputError
+    ) {
       fail(error.message);
     } else {
       fail('原因不明のエラーが発生しました');

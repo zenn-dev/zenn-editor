@@ -31,6 +31,15 @@
     display: block;
     width: 100%;
   }
+  .embed-video video {
+    display: block;
+    max-width: 100%;
+    // 縦長の動画が画面を占有しないようにする
+    max-height: 80vh;
+    margin: 0 auto;
+    border-radius: 4px;
+    background: #000;
+  }
   .embed-slideshare iframe {
     border: 1px solid var(--c-border);
   }

@@ -34,6 +34,7 @@ vi.mock('../../lib/scrap-ai-scan', async (importOriginal) => {
 
 import { exec } from '../../commands/file';
 import { prepareAudioForUpload } from '../../lib/audio-convert';
+import { prepareVideoForUpload } from '../../lib/video-convert';
 import { ScrapAiDetectedError } from '../../lib/scrap-ai-scan';
 
 const scanEnvironmentNames = [
@@ -67,6 +68,15 @@ function wavBytes(seconds: number, sampleRate = 44100) {
   }
   return bytes;
 }
+
+// H.264・320x180・1秒のMP4（タイトルのメタデータつき）。ffmpegなしで詰め替えられる
+const videoFixture = path.join(
+  __dirname,
+  '..',
+  'fixtures',
+  'video',
+  'with-title-1s.mp4'
+);
 
 function isM4a(bytes: Uint8Array) {
   return Buffer.from(bytes.subarray(4, 8)).toString('ascii') === 'ftyp';
@@ -133,7 +143,7 @@ describe('fileコマンド', () => {
       ['upload', ['upload', 'a.png', '--confirm-public']],
       ['list', ['list']],
       ['delete', ['delete', '42', '--yes']],
-      ['不正な値', ['list', '--type', 'video']],
+      ['不正な値', ['list', '--type', 'movie']],
     ])('%sで種類を指定しなければAPIを呼ばない', async (_name, argv) => {
       await exec(argv);
 
@@ -283,6 +293,155 @@ describe('fileコマンド', () => {
         expect.any(String),
         expect.stringContaining('audio_upload_unavailable')
       );
+    });
+  });
+
+  describe('動画', () => {
+    const videoFile = {
+      id: 7,
+      type: 'video',
+      url: 'https://storage.example.com/video/0123456789abcdef0123456789abcdef.mp4',
+      size: 4096,
+      created_at: '2026-12-09T10:00:00.000+09:00',
+      duration_ms: 1000,
+      width: 320,
+      height: 180,
+    };
+
+    test('条件を満たすMP4を、メタデータと元のファイル名を除いて送信する', async () => {
+      const file = await localFile(
+        'private-name.mp4',
+        await readFile(videoFixture)
+      );
+      mockUploaded(videoFile);
+
+      await exec([
+        'upload',
+        file,
+        '--type',
+        'video',
+        '--confirm-public',
+        '--machine-readable',
+      ]);
+
+      const body = fetchMock.mock.calls[0][1].body;
+      expect(body.get('type')).toBe('video');
+      expect(body.get('file')).toMatchObject({
+        name: 'video.mp4',
+        type: 'video/mp4',
+      });
+      const sent = Buffer.from(await body.get('file').arrayBuffer());
+      expect(sent.includes('secret title')).toBe(false);
+      expect(console.log).toHaveBeenCalledTimes(1);
+      expect(console.log).toHaveBeenCalledWith(JSON.stringify(videoFile));
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    test('machine-readableでなければ、本文に書く記法を表示する', async () => {
+      const file = await localFile('demo.mp4', await readFile(videoFixture));
+      mockUploaded(videoFile);
+
+      await exec(['upload', file, '--type', 'video', '--confirm-public']);
+
+      expect(console.log).toHaveBeenLastCalledWith(
+        `本文には @[video](${videoFile.url}) と書くと埋め込めます`
+      );
+    });
+
+    test('動画でないファイルは送信しない', async () => {
+      const file = await localFile('demo.mp4', Buffer.from('#EXTM3U\n'));
+
+      await exec(['upload', file, '--type', 'video', '--confirm-public']);
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+    });
+
+    test('AI scanが有効なら、検査できない動画はアップロードしない', async () => {
+      process.env.ZENN_CLI_AI_SCAN = 'true';
+      const file = await localFile('demo.mp4', await readFile(videoFixture));
+
+      await exec(['upload', file, '--type', 'video', '--confirm-public']);
+
+      expect(aiScanMock).not.toHaveBeenCalled();
+      expect(audioScanMock).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+    });
+
+    test('AI scanが有効でも、dangerouslyオプションでスキップすればアップロードする', async () => {
+      process.env.ZENN_CLI_AI_SCAN = 'true';
+      const file = await localFile('demo.mp4', await readFile(videoFixture));
+      mockUploaded(videoFile);
+
+      await exec([
+        'upload',
+        file,
+        '--type',
+        'video',
+        '--confirm-public',
+        '--dangerously-skip-ai-scan',
+      ]);
+
+      expect(aiScanMock).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    test('FORCE_SAFEでは動画をアップロードしない', async () => {
+      process.env.ZENN_CLI_AI_SCAN = 'true';
+      process.env.ZENN_CLI_FORCE_SAFE = 'true';
+      const file = await localFile('demo.mp4', await readFile(videoFixture));
+
+      await exec([
+        'upload',
+        file,
+        '--type',
+        'video',
+        '--confirm-public',
+        '--dangerously-skip-ai-scan',
+      ]);
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+    });
+
+    test('動画アップロードを利用できないアカウントでは失敗を返す', async () => {
+      const file = await localFile('demo.mp4', await readFile(videoFixture));
+      fetchMock.mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            code: 'video_upload_unavailable',
+            message: 'unavailable',
+          }),
+          { status: 403 }
+        )
+      );
+
+      await exec(['upload', file, '--type', 'video', '--confirm-public']);
+
+      expect(console.log).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+    });
+
+    test('一覧と削除でも種類に video を指定する', async () => {
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ files: [], next_page: null }), {
+          status: 200,
+        })
+      );
+      await exec(['list', '--type', 'video', '--machine-readable']);
+      expect(fetchMock.mock.calls[0][0].toString()).toBe(
+        'https://zenn.dev/api/public-api/v0/files?type=video'
+      );
+
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+      await exec(['delete', '7', '--type', 'video', '--yes']);
+      expect(fetchMock.mock.calls[1][0].toString()).toBe(
+        'https://zenn.dev/api/public-api/v0/files/7?type=video'
+      );
+      expect(fetchMock.mock.calls[1][1].method).toBe('DELETE');
+      expect(process.exitCode).toBeUndefined();
     });
   });
 
@@ -797,6 +956,64 @@ describe('fileコマンド', () => {
       const file = await localFile('voice.wav', wavBytes(1));
 
       await exec(['convert', file, ...options]);
+
+      expect(await missing('files')).toBe(true);
+      expect(process.exitCode).toBe(1);
+    });
+
+    test('--type video は files/<名前>.mp4 へ、アップロードと同じバイト列で書き出す', async () => {
+      const file = await localFile('demo.mp4', await readFile(videoFixture));
+
+      await exec(['convert', file, '--type', 'video', '--machine-readable']);
+
+      const written = await readOutput('files', 'demo.mp4');
+      const expected = Buffer.from(
+        (await prepareVideoForUpload(videoFixture)).bytes
+      );
+      expect(written.equals(expected)).toBe(true);
+      expect(written.includes('secret title')).toBe(false);
+      expect(console.log).toHaveBeenCalledWith(
+        JSON.stringify({
+          path: path.join(cwd, 'files', 'demo.mp4'),
+          size: written.length,
+          converted: false,
+          trimmed: false,
+        })
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    test('--type video では、本文に書く @[video] の記法を表示する', async () => {
+      const file = await localFile('demo.mp4', await readFile(videoFixture));
+
+      await exec(['convert', file, '--type', 'video']);
+
+      expect(console.log).toHaveBeenLastCalledWith(
+        '本文には @[video](/files/demo.mp4) と書くと埋め込めます'
+      );
+    });
+
+    test('--type video の出力先は .mp4 に限る', async () => {
+      const file = await localFile('demo.mp4', await readFile(videoFixture));
+
+      await exec([
+        'convert',
+        file,
+        '--type',
+        'video',
+        '--output',
+        path.join(cwd, 'files', 'demo.m4a'),
+      ]);
+
+      expect(await missing('files')).toBe(true);
+      expect(process.exitCode).toBe(1);
+    });
+
+    test('--type を省略すると音声として扱い、動画は変換しない', async () => {
+      const file = await localFile('demo.mp4', await readFile(videoFixture));
+
+      await exec(['convert', file]);
 
       expect(await missing('files')).toBe(true);
       expect(process.exitCode).toBe(1);

@@ -162,4 +162,59 @@ describe('XSS脆弱性のテスト', () => {
     expect(html).not.toContain('<img');
     expect(html).not.toMatch(/<[^>]*\sonerror=/);
   });
+
+  test('直接書かれた<video />は要素として出力しない', async () => {
+    const html = await markdownToHtml(
+      '<video src="https://example.com/a.mp4" autoplay></video>'
+    );
+    expect(html).not.toContain('<video');
+  });
+
+  test('@[video] は videoEmbed が有効でも許可していない配信元の動画を出力しない', async () => {
+    const html = await markdownToHtml(
+      '@[video](https://example.com/video/0123456789abcdef0123456789abcdef.mp4)',
+      { videoEmbed: true, videoOrigins: ['https://video.example.com'] }
+    );
+    expect(html).not.toContain('<video');
+  });
+
+  test('@[video] は videoEmbed が無効ならリンクの属性に入力値を挿入させない', async () => {
+    const html = await markdownToHtml(
+      '@[video](https://example.com/a.mp4" onmouseover="alert(1))'
+    );
+    const link = parse(html).querySelector('a');
+
+    expect(html).not.toContain('<video');
+    expect(link?.attributes).not.toHaveProperty('onmouseover');
+    expect(Object.keys(link?.attributes ?? {}).sort()).toEqual([
+      'href',
+      'rel',
+      'target',
+    ]);
+  });
+
+  test('@[video] の相対パスは属性を抜け出せない', async () => {
+    const html = await markdownToHtml(
+      '@[video](/files/"onerror=alert(1)".mp4)',
+      { videoEmbed: true, videoLocalPaths: true }
+    );
+    const video = parse(html).querySelector('video');
+
+    expect(video?.attributes).toEqual({
+      src: '/files/%22onerror%3Dalert(1)%22.mp4',
+      controls: '',
+      preload: 'metadata',
+      playsinline: '',
+    });
+  });
+
+  test('@[video] の相対パスにタグを挿入させない', async () => {
+    const html = await markdownToHtml(
+      '@[video](/files/"><img src=x onerror=alert(1)>.mp4)',
+      { videoEmbed: true, videoLocalPaths: true }
+    );
+
+    expect(html).not.toContain('<img');
+    expect(html).not.toMatch(/<[^>]*\sonerror=/);
+  });
 });
