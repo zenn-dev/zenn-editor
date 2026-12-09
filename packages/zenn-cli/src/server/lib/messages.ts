@@ -7,7 +7,7 @@ Command:
   zenn list:articles  記事の一覧を表示
   zenn list:books     本の一覧を表示
   zenn scrap          Public API経由でScrapを操作
-  zenn file           Public API経由で画像・音声を管理
+  zenn file           Public API経由で画像・音声・動画を管理
   zenn image          （非推奨）zenn file --type image を利用してください
   zenn --version, -v  zenn-cliのバージョンを表示
   zenn --help, -h     ヘルプ
@@ -332,8 +332,8 @@ Options:
   --page               一覧のページ番号（1以上、既定1）
   --count              一覧の取得件数（1～100、既定50）
   --yes                ファイル削除を確認する（必須）
-  --output PATH        convertの出力先（音声は .m4a、動画は .mp4）。既定は files/<入力ファイル名>.m4a
-                       （動画は .mp4）
+  --output PATH        convertの出力先。既定は、音声が files/<入力ファイル名>.m4a、
+                       動画が files/<入力ファイル名>.mp4（拡張子は変えられません）
   --force              convertで既にある出力先を上書きする（入力と同じファイルには書き出せません）
   --machine-readable   結果をJSON1行で表示
   --dangerously-skip-ai-scan  uploadのAI scanをスキップ
@@ -415,12 +415,16 @@ Video:
     先頭30秒を変換して送信します。ffmpeg（libx264に対応したもの）を別途インストール
     してください（macOS: brew install ffmpeg など）。30秒を超える部分、2本目以降の
     映像・音声、字幕は送信しません。
-  タイトル・位置情報・作成日時などのメタデータと、元のファイル名は送信しません。
-  映像に映っているものと音声はそのまま残ります。
+  ファイルに付いたメタデータ（タイトル・位置情報・作成日時など）と、元のファイル名は
+  送信しません。映像に映っているものと音声はそのまま残ります。再エンコードしない場合は、
+  映像・音声のデータの中に機器やエンコーダが埋め込んだ情報も残ります。
+  音声を聞けない読者や映像を見られない読者のために、動画の内容は本文にも文章で
+  書くことをおすすめします。
   動画アップロードは段階的に提供中のため、利用できないアカウントがあります。
   アップロードした動画は、本文に @[video](URL) と書くと埋め込めます。
   files ディレクトリに置く動画は zenn file convert --type video で作り、本文から
-  @[video](/files/<ファイル名>.mp4) で参照します。注意点は音声（下記）と同じです。
+  @[video](/files/<ファイル名>.mp4) で参照します。注意点は上の Audio (files/) と同じで、
+  公開リポジトリではpushした時点で公開され、削除しても履歴に残ります。
 
 Notice:
   画像はJPEG、PNG、GIF、WebP形式の3MB以下に対応します。

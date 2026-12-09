@@ -100,6 +100,8 @@ const html = await markdownToHtml(markdown, {
 
 `videoLocalPaths` を `true` にすると、`@[video](/files/demo.mp4)` のような `/files/` から始まり `.mp4` で終わる相対パスも `<video>` として出力します（`videoEmbed` が有効な場合のみ）。パスの検証と src の形は `audioLocalPaths` と同じです。
 
+出力する `<video>` には字幕や代替テキストを付けられません。音声を聞けない読者や映像を見られない読者のために、動画の内容は本文にも文章で書くよう案内することをおすすめします。
+
 ### markdownToSimpleHtml
 
 Markdown を HTML に変換します。markdownToHtml と比べてサポートする記法が限られています。

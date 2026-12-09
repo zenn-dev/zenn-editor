@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rm,
   writeFile,
 } from 'node:fs/promises';
@@ -103,6 +104,40 @@ describe('prepareVideoForUpload', () => {
       const [ffmpegPath, args] = runFfmpeg.mock.calls[0];
       expect(ffmpegPath).toBe('/usr/local/bin/ffmpeg');
       expect(args[args.indexOf('-i') + 1]).toBe(largeMp4);
+      expect(args[args.indexOf('-f') + 1]).toBe('mov');
+    });
+
+    test.each([
+      [
+        'WebM・Matroska',
+        [0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0, 0, 0, 0, 0],
+        'matroska',
+      ],
+      ['AVI', [...Buffer.from('RIFF\0\0\0\0AVI ')], 'avi'],
+      ['QuickTime', [0, 0, 0, 0x14, ...Buffer.from('ftypqt  ')], 'mov'],
+    ])(
+      '%sは、先頭のバイトから決めた形式をffmpegに指定する',
+      async (_name, bytes, format) => {
+        const file = path.join(directory, 'input.bin');
+        await writeFile(file, Buffer.from(bytes));
+        ffmpegWrites(titledMp4);
+
+        await prepareVideoForUpload(file, dependencies);
+
+        const args = runFfmpeg.mock.calls[0][1];
+        expect(args[args.indexOf('-f') + 1]).toBe(format);
+      }
+    );
+
+    test('制限時間を超えて打ち切られたらエラーにする', async () => {
+      runFfmpeg.mockResolvedValue({ code: null, stderr: '', timedOut: true });
+
+      const error = await prepareVideoForUpload(largeMp4, dependencies).catch(
+        (e) => e
+      );
+
+      expect(error).toBeInstanceOf(VideoInputError);
+      expect(error.message).toContain('10分');
     });
 
     test('入力の長さが30秒を超えていれば trimmed を true にする', async () => {
@@ -213,6 +248,27 @@ describe('prepareVideoForUpload', () => {
       expect(runFfmpeg).not.toHaveBeenCalled();
     });
 
+    test.each([
+      ['HEICの画像', 'heic'],
+      ['AVIFの画像', 'avif'],
+      ['音声だけのm4a', 'M4A '],
+    ])('%sはffmpegに渡さない', async (_name, brand) => {
+      const file = path.join(directory, 'input.mp4');
+      await writeFile(
+        file,
+        Buffer.concat([
+          Buffer.from([0, 0, 0, 0x18]),
+          Buffer.from(`ftyp${brand}`, 'latin1'),
+          Buffer.alloc(12),
+        ])
+      );
+
+      await expect(
+        prepareVideoForUpload(file, dependencies)
+      ).rejects.toBeInstanceOf(VideoInputError);
+      expect(runFfmpeg).not.toHaveBeenCalled();
+    });
+
     test('存在しないファイルやディレクトリはエラーにする', async () => {
       await expect(
         prepareVideoForUpload(path.join(directory, 'none.mp4'), dependencies)
@@ -241,11 +297,50 @@ describe('isUploadableMp4', () => {
 describe('buildFfmpegArgs', () => {
   test('入力は -i の直後に、出力は最後に、そのままの文字列で渡す', () => {
     const input = '/tmp/a b; rm -rf $(x).mov';
-    const args = buildFfmpegArgs(input, '/tmp/out.mp4');
+    const args = buildFfmpegArgs(input, '/tmp/out.mp4', 'mov');
 
     expect(args[args.indexOf('-i') + 1]).toBe(input);
     expect(args[args.length - 1]).toBe('/tmp/out.mp4');
     expect(args.filter((arg) => arg === '-i')).toHaveLength(1);
+  });
+
+  test('入力の形式と読み込み元の制限は、入力より前に指定する', () => {
+    const args = buildFfmpegArgs('/tmp/in.mkv', '/tmp/out.mp4', 'matroska');
+    const inputIndex = args.indexOf('-i');
+    const valueBeforeInput = (name: string) => {
+      const index = args.indexOf(name);
+      return index >= 0 && index < inputIndex ? args[index + 1] : undefined;
+    };
+
+    expect(valueBeforeInput('-f')).toBe('matroska');
+    expect(valueBeforeInput('-protocol_whitelist')).toBe('file');
+    expect(args).toContain('-nostdin');
+  });
+
+  test('先頭30秒の、最初の映像と音声だけを、メタデータなしで出力する', () => {
+    const args = buildFfmpegArgs('/tmp/in.mp4', '/tmp/out.mp4', 'mov');
+    const valuesOf = (name: string) =>
+      args.flatMap((arg, index) => (arg === name ? [args[index + 1]] : []));
+
+    expect(valuesOf('-t')).toEqual(['30']);
+    expect(valuesOf('-map')).toEqual(['0:v:0', '0:a:0?']);
+    expect(valuesOf('-map_metadata')).toEqual(['-1']);
+    expect(valuesOf('-map_chapters')).toEqual(['-1']);
+    expect(valuesOf('-c:v')).toEqual(['libx264']);
+    expect(valuesOf('-c:a')).toEqual(['aac']);
+  });
+
+  test('大きさを変えるフィルタの後で、画素を正方形にする', () => {
+    const args = buildFfmpegArgs('/tmp/in.mp4', '/tmp/out.mp4', 'mov');
+    const filters = args[args.indexOf('-vf') + 1].split(
+      /,(?![^']*'(?:[^']*'[^']*')*[^']*$)/
+    );
+    const lastScale = filters.findLastIndex((filter) =>
+      filter.startsWith('scale=')
+    );
+
+    expect(lastScale).toBeGreaterThanOrEqual(0);
+    expect(filters.indexOf('setsar=1', lastScale)).toBeGreaterThan(lastScale);
   });
 });
 
@@ -279,7 +374,7 @@ describe('findFfmpegInPath', () => {
       PATH: [path.join(directory, 'empty'), bin].join(path.delimiter),
     });
 
-    expect(found).toBe(expected);
+    expect(found).toBe(await realpath(expected));
   });
 
   test('カレントディレクトリや相対パスのディレクトリにあるものは使わない', async () => {
@@ -292,6 +387,22 @@ describe('findFfmpegInPath', () => {
     });
 
     expect(found).toBeNull();
+  });
+
+  test('node_modules の中にあるものは使わない', async () => {
+    // npx などは、作業ディレクトリや祖先の node_modules/.bin をPATHの先頭に足す
+    const bin = path.join(directory, 'node_modules', '.bin');
+    await executable(bin, name);
+
+    expect(await findFfmpegInPath({ PATH: bin })).toBeNull();
+  });
+
+  test('作業ディレクトリの中にあるものは、絶対パスで指定されていても使わない', async () => {
+    const bin = path.join(directory, 'tools');
+    await executable(bin, name);
+    vi.spyOn(process, 'cwd').mockReturnValue(directory);
+
+    expect(await findFfmpegInPath({ PATH: bin })).toBeNull();
   });
 
   test('PATHになければ null を返す', async () => {

@@ -60,6 +60,9 @@ type UploadTarget = { bytes: Buffer; contentType: string; filename: string };
 
 class FileInputError extends Error {}
 
+const VIDEO_SCAN_UNSUPPORTED_MESSAGE =
+  '動画のAI scanには対応していません。未検査の動画をアップロードしないため終了します。内容を自分で確認したうえでアップロードする場合は --dangerously-skip-ai-scan を指定してください';
+
 const typeLabels: Record<PublicFileType, string> = {
   image: '画像',
   audio: '音声',
@@ -216,9 +219,7 @@ async function runAiScan(
   }
 
   if (type === 'video') {
-    throw new ScrapAiScanError(
-      '動画のAI scanには対応していません。未検査の動画をアップロードしないため終了します。内容を自分で確認したうえでアップロードする場合は --dangerously-skip-ai-scan を指定してください'
-    );
+    throw new ScrapAiScanError(VIDEO_SCAN_UNSUPPORTED_MESSAGE);
   }
 
   const config = getScrapAiConfiguration();
@@ -331,6 +332,15 @@ async function upload(variant: Variant, argv: string[]) {
 
   try {
     ensurePublicApiCredentials();
+    // 動画はAI scanで検査できない。有効なら、時間のかかる変換より前に終了する
+    if (
+      type === 'video' &&
+      getImageScanSettings({
+        dangerouslySkipAiScan: Boolean(args['--dangerously-skip-ai-scan']),
+      }).aiScanEnabled
+    ) {
+      throw new ScrapAiScanError(VIDEO_SCAN_UNSUPPORTED_MESSAGE);
+    }
     const target = await readUploadFile(type, args._[0]);
     if (type === 'audio') {
       // AIプロバイダーへ送信する旨の案内より先に表示する
@@ -340,7 +350,7 @@ async function upload(variant: Variant, argv: string[]) {
     }
     if (type === 'video') {
       Log.warn(
-        '動画に映る人や声は個人を識別しうる情報です。自分以外の人の姿や声、画面に映った機密情報や個人情報、第三者が権利を持つ映像・音源を含まないことを確認してください'
+        '動画に映る人や声は個人を識別しうる情報です。自分以外の人の姿や声、画面や背景に映った機密情報・個人情報・場所を特定できるもの、第三者が権利を持つ映像・音源を含まないことを確認してください'
       );
     }
     await runAiScan(

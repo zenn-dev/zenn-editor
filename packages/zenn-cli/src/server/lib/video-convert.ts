@@ -1,6 +1,14 @@
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { access, mkdtemp, open, readFile, rm, stat } from 'node:fs/promises';
+import {
+  access,
+  mkdtemp,
+  open,
+  readFile,
+  realpath,
+  rm,
+  stat,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -35,7 +43,12 @@ export type PreparedVideo = {
   trimmed: boolean;
 };
 
-export type FfmpegResult = { code: number | null; stderr: string };
+export type FfmpegResult = {
+  code: number | null;
+  stderr: string;
+  // 制限時間を超えて打ち切った場合はtrue
+  timedOut?: boolean;
+};
 export type VideoConvertDependencies = {
   /** ffmpegの実行ファイルの絶対パスを返す。見つからなければnull */
   findFfmpeg: () => Promise<string | null>;
@@ -45,8 +58,9 @@ export type VideoConvertDependencies = {
 /**
  * PATHからffmpegを探す。
  * 実行ファイル名だけを渡して起動すると、Windowsではカレントディレクトリのffmpeg.exeが
- * 先に使われる。他人のリポジトリに置かれた実行ファイルを動かさないよう、
- * PATHの絶対パスのディレクトリだけを探す
+ * 先に使われる。また、npx などは作業ディレクトリの node_modules/.bin をPATHの先頭に足す。
+ * 他人のリポジトリに置かれた実行ファイルを動かさないよう、PATHの絶対パスの
+ * ディレクトリだけを探し、作業ディレクトリの中や node_modules の中にあるものは使わない
  */
 export async function findFfmpegInPath(
   env: NodeJS.ProcessEnv = process.env,
@@ -54,18 +68,31 @@ export async function findFfmpegInPath(
 ): Promise<string | null> {
   const isWindows = platform === 'win32';
   const pathValue = (isWindows ? (env.Path ?? env.PATH) : env.PATH) ?? '';
-  const names = isWindows ? ['ffmpeg.exe'] : ['ffmpeg'];
+  const name = isWindows ? 'ffmpeg.exe' : 'ffmpeg';
+  let workingDirectory: string;
+  try {
+    workingDirectory = await realpath(process.cwd());
+  } catch {
+    return null;
+  }
   for (const directory of pathValue.split(path.delimiter)) {
     if (!directory || !path.isAbsolute(directory)) continue;
-    for (const name of names) {
-      const candidate = path.join(directory, name);
-      try {
-        if (!(await stat(candidate)).isFile()) continue;
-        await access(candidate, constants.X_OK);
-        return candidate;
-      } catch {
-        // 次の候補を調べる
-      }
+    try {
+      // シンボリックリンクをたどった先で判定する
+      const candidate = await realpath(path.join(directory, name));
+      const relative = path.relative(workingDirectory, candidate);
+      const insideWorkingDirectory =
+        !relative.startsWith('..') && !path.isAbsolute(relative);
+      if (
+        insideWorkingDirectory ||
+        candidate.split(path.sep).includes('node_modules')
+      )
+        continue;
+      if (!(await stat(candidate)).isFile()) continue;
+      await access(candidate, constants.X_OK);
+      return candidate;
+    } catch {
+      // 次の候補を調べる
     }
   }
   return null;
@@ -81,19 +108,29 @@ function runFfmpegProcess(
       stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: true,
     });
-    let stderr = '';
+    // 入力の長さは先頭に、失敗の理由は末尾に出るため、両方を残す
+    let head = '';
+    let tail = '';
+    let timedOut = false;
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk: string) => {
-      stderr = (stderr + chunk).slice(-FFMPEG_STDERR_LIMIT);
+      if (head.length < FFMPEG_STDERR_LIMIT) {
+        head = (head + chunk).slice(0, FFMPEG_STDERR_LIMIT);
+      } else {
+        tail = (tail + chunk).slice(-FFMPEG_STDERR_LIMIT);
+      }
     });
-    const timer = setTimeout(() => child.kill('SIGKILL'), FFMPEG_TIMEOUT_MS);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGKILL');
+    }, FFMPEG_TIMEOUT_MS);
     child.on('error', (error) => {
       clearTimeout(timer);
       reject(error);
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      resolve({ code, stderr });
+      resolve({ code, stderr: `${head}\n${tail}`, timedOut });
     });
   });
 }
@@ -108,23 +145,34 @@ const defaultDependencies: VideoConvertDependencies = {
  * 引数は固定で、利用者の入力は入力と出力のパスだけ。どちらも絶対パスで渡すこと
  * （`-` で始まるパスがオプションと解釈されないようにするため）
  */
-export function buildFfmpegArgs(inputPath: string, outputPath: string) {
+export function buildFfmpegArgs(
+  inputPath: string,
+  outputPath: string,
+  inputFormat: FfmpegInputFormat
+) {
   const videoFilter = [
     // 正方形でない画素（アナモルフィック）は、表示どおりの大きさの正方形の画素にする
     "scale='trunc(iw*sar/2)*2':'ih'",
     'setsar=1',
     // 長辺を1280px以内に縮める。拡大はしない。H.264の4:2:0は偶数の大きさが必要
     "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+    // 偶数への丸めで縦横比がわずかに変わると、ffmpegは画素の縦横比を1:1でない値に書き換える。
+    // 出力の画素は必ず正方形にする
+    'setsar=1',
     // 30fpsを超える映像だけ30fpsに間引く。遅れて始まる映像は、先頭のフレームで0秒から埋める
     "fps=fps='min(30,source_fps)':start_time=0",
   ].join(',');
   return [
     '-hide_banner',
     '-nostdin',
+    '-nostats',
     '-y',
     // 入力がほかのファイルやネットワークを参照する形式でも、手元のファイル以外を読ませない
     '-protocol_whitelist',
     'file',
+    // 形式は先頭のバイトから決めたものに固定し、ffmpegには中身から推測させない
+    '-f',
+    inputFormat,
     '-i',
     inputPath,
     '-t',
@@ -179,24 +227,44 @@ export function buildFfmpegArgs(inputPath: string, outputPath: string) {
   ];
 }
 
-type ContainerKind = 'mp4' | 'other';
+/** ffmpegに指定する入力の形式（デマルチプレクサの名前） */
+export type FfmpegInputFormat = 'mov' | 'matroska' | 'avi';
+type Container = { format: FfmpegInputFormat; isMp4: boolean };
+
+// 静止画や音声だけのファイルを表すブランド（HEIC・AVIF・M4Aなど）
+const NON_VIDEO_BRANDS = [
+  'heic',
+  'heix',
+  'hevc',
+  'heim',
+  'heis',
+  'mif1',
+  'msf1',
+  'avif',
+  'avis',
+  'M4A ',
+  'M4B ',
+];
 
 /**
  * ファイルの先頭から、動画のコンテナ（MP4・MOV・WebM・Matroska・AVI）かを調べる。
- * ffmpegは中身から形式を判定するため、拡張子が動画でも、プレイリストなどの
- * ほかのファイルを参照する形式を読ませないようにする
+ * 拡張子が動画でも、プレイリストなどのほかのファイルを参照する形式を
+ * ffmpegに読ませないようにする
  */
-function detectContainer(header: Uint8Array): ContainerKind | null {
+function detectContainer(header: Uint8Array): Container | null {
   const ascii = (start: number, end: number) =>
     Buffer.from(header.subarray(start, end)).toString('latin1');
   if (header.length < 12) return null;
   const boxType = ascii(4, 8);
   if (boxType === 'ftyp') {
-    return ascii(8, 12) === 'qt  ' ? 'other' : 'mp4';
+    const brand = ascii(8, 12);
+    if (NON_VIDEO_BRANDS.includes(brand)) return null;
+    return { format: 'mov', isMp4: brand !== 'qt  ' };
   }
   // ftypを持たない古いQuickTime
-  if (['moov', 'mdat', 'wide', 'free', 'skip'].includes(boxType))
-    return 'other';
+  if (['moov', 'mdat', 'wide', 'free', 'skip'].includes(boxType)) {
+    return { format: 'mov', isMp4: false };
+  }
   // WebM・Matroska（EBML）
   if (
     header[0] === 0x1a &&
@@ -204,8 +272,10 @@ function detectContainer(header: Uint8Array): ContainerKind | null {
     header[2] === 0xdf &&
     header[3] === 0xa3
   )
-    return 'other';
-  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'AVI ') return 'other';
+    return { format: 'matroska', isMp4: false };
+  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'AVI ') {
+    return { format: 'avi', isMp4: false };
+  }
   return null;
 }
 
@@ -369,11 +439,14 @@ function parseSourceDuration(stderr: string): number | null {
 }
 
 function lastStderrLine(stderr: string) {
-  const line = stderr
+  const lines = stderr
     .split(/\r?\n/)
     .map((value) => value.trim())
-    .filter(Boolean)
-    .pop();
+    .filter(Boolean);
+  // 最後の行は「Conversion failed!」のような一般的な文言のことが多いため、原因を表す行を優先する
+  const line =
+    lines.findLast((value) => /error|unknown|invalid|no such/i.test(value)) ??
+    lines.pop();
   if (!line) return '';
   // 端末の制御文字を取り除く
   // eslint-disable-next-line no-control-regex
@@ -382,24 +455,32 @@ function lastStderrLine(stderr: string) {
 
 async function convertWithFfmpeg(
   inputPath: string,
+  inputFormat: FfmpegInputFormat,
   dependencies: VideoConvertDependencies
 ): Promise<{ bytes: Uint8Array; trimmed: boolean }> {
   const ffmpegPath = await dependencies.findFfmpeg();
   if (!ffmpegPath) throw new VideoInputError(FFMPEG_INSTALL_HINT);
 
   // 変換の途中のファイルは、本人だけが読める一時ディレクトリに置き、終わったら消す
-  const workDirectory = await mkdtemp(path.join(os.tmpdir(), 'zenn-video-'));
+  const workDirectory = await mkdtemp(
+    path.join(path.resolve(os.tmpdir()), 'zenn-video-')
+  );
   try {
     const outputPath = path.join(workDirectory, 'output.mp4');
     let result: FfmpegResult;
     try {
       result = await dependencies.runFfmpeg(
         ffmpegPath,
-        buildFfmpegArgs(inputPath, outputPath)
+        buildFfmpegArgs(inputPath, outputPath, inputFormat)
       );
     } catch {
       throw new VideoInputError(
         `ffmpeg を実行できませんでした。${FFMPEG_INSTALL_HINT}`
+      );
+    }
+    if (result.timedOut) {
+      throw new VideoInputError(
+        'ffmpeg での変換が10分以内に終わらなかったため中断しました'
       );
     }
     if (result.code !== 0) {
@@ -449,7 +530,7 @@ export async function prepareVideoForUpload(
   );
 
   let size: number;
-  let container: ContainerKind | null;
+  let container: Container | null;
   try {
     const metadata = await stat(inputPath);
     if (!metadata.isFile()) throw new Error();
@@ -465,7 +546,7 @@ export async function prepareVideoForUpload(
 
   let source: Uint8Array | undefined;
   let trimmed = false;
-  if (container === 'mp4' && size <= MAX_VIDEO_BYTES) {
+  if (container.isMp4 && size <= MAX_VIDEO_BYTES) {
     let bytes: Buffer;
     try {
       bytes = await readFile(inputPath);
@@ -478,6 +559,7 @@ export async function prepareVideoForUpload(
   if (source === undefined) {
     ({ bytes: source, trimmed } = await convertWithFfmpeg(
       inputPath,
+      container.format,
       dependencies
     ));
   }
