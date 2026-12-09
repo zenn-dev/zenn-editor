@@ -442,12 +442,33 @@ describe('findFfmpegInPath', () => {
     } catch {
       return context.skip();
     }
-    vi.spyOn(process, 'cwd').mockReturnValue(path.join(directory, 'pkg'));
+    // 実体もリンクも含まないディレクトリで実行する
+    const elsewhere = path.join(directory, 'elsewhere');
+    await mkdir(elsewhere);
+    vi.spyOn(process, 'cwd').mockReturnValue(elsewhere);
 
     const found = await findFfmpegInPath({ PATH: bin });
 
     expect(found.path).toBeNull();
     expect(found.excluded).toBe(true);
+  });
+
+  test('PATHのディレクトリが作業ディレクトリの中なら、リンク先が外でも使わない', async (context) => {
+    const real = await executable(path.join(directory, 'outside'), name);
+    const work = path.join(directory, 'work');
+    const bin = path.join(work, 'tools');
+    await mkdir(bin, { recursive: true });
+    try {
+      await symlink(real, path.join(bin, name));
+    } catch {
+      return context.skip();
+    }
+    vi.spyOn(process, 'cwd').mockReturnValue(work);
+
+    expect(await findFfmpegInPath({ PATH: bin })).toEqual({
+      path: null,
+      excluded: true,
+    });
   });
 
   test('PATHになければ null を返す', async () => {

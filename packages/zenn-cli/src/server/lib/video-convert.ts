@@ -94,9 +94,12 @@ export async function findFfmpegInPath(
       const resolved = await realpath(candidate);
       if (!(await stat(resolved)).isFile()) continue;
       await access(resolved, constants.X_OK);
-      const relative = path.relative(workingDirectory, resolved);
-      const insideWorkingDirectory =
-        !relative.startsWith('..') && !path.isAbsolute(relative);
+      const insideWorkingDirectory = [candidate, resolved].some((value) =>
+        [workingDirectory, process.cwd()].some((base) => {
+          const relative = path.relative(base, value);
+          return !relative.startsWith('..') && !path.isAbsolute(relative);
+        })
+      );
       if (
         insideWorkingDirectory ||
         inNodeModules(candidate) ||
