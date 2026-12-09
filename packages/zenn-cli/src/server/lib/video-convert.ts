@@ -29,6 +29,9 @@ const FIXED_CREATION_TIME = new Date(Date.UTC(2000, 0, 1));
 const FFMPEG_TIMEOUT_MS = 10 * 60 * 1000;
 const FFMPEG_STDERR_LIMIT = 64 * 1024;
 
+const FFMPEG_EXCLUDED_HINT =
+  '作業ディレクトリの中、または node_modules の中にある ffmpeg は、安全のため使いません。別の場所にインストールした ffmpeg に PATH を通すか、ffmpeg を含まないディレクトリへ移動してから実行してください';
+
 export const FFMPEG_INSTALL_HINT =
   '動画の変換には ffmpeg が必要です。インストールして PATH を通してから、もう一度実行してください（macOS: brew install ffmpeg、Ubuntu: sudo apt install ffmpeg、Windows: winget install ffmpeg）';
 
@@ -49,9 +52,14 @@ export type FfmpegResult = {
   // 制限時間を超えて打ち切った場合はtrue
   timedOut?: boolean;
 };
+export type FfmpegSearchResult = {
+  /** ffmpegの実行ファイルの絶対パス。使えるものがなければnull */
+  path: string | null;
+  /** 作業ディレクトリの中や node_modules の中にあるため、使わなかったものがあればtrue */
+  excluded: boolean;
+};
 export type VideoConvertDependencies = {
-  /** ffmpegの実行ファイルの絶対パスを返す。見つからなければnull */
-  findFfmpeg: () => Promise<string | null>;
+  findFfmpeg: () => Promise<FfmpegSearchResult>;
   runFfmpeg: (ffmpegPath: string, args: string[]) => Promise<FfmpegResult>;
 };
 
@@ -65,37 +73,45 @@ export type VideoConvertDependencies = {
 export async function findFfmpegInPath(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform
-): Promise<string | null> {
+): Promise<FfmpegSearchResult> {
   const isWindows = platform === 'win32';
   const pathValue = (isWindows ? (env.Path ?? env.PATH) : env.PATH) ?? '';
   const name = isWindows ? 'ffmpeg.exe' : 'ffmpeg';
+  const inNodeModules = (value: string) =>
+    value.split(path.sep).includes('node_modules');
+  let excluded = false;
   let workingDirectory: string;
   try {
     workingDirectory = await realpath(process.cwd());
   } catch {
-    return null;
+    return { path: null, excluded };
   }
   for (const directory of pathValue.split(path.delimiter)) {
     if (!directory || !path.isAbsolute(directory)) continue;
+    const candidate = path.join(directory, name);
     try {
-      // シンボリックリンクをたどった先で判定する
-      const candidate = await realpath(path.join(directory, name));
-      const relative = path.relative(workingDirectory, candidate);
+      // シンボリックリンクをたどる前と、たどった先の両方で判定する
+      const resolved = await realpath(candidate);
+      if (!(await stat(resolved)).isFile()) continue;
+      await access(resolved, constants.X_OK);
+      const relative = path.relative(workingDirectory, resolved);
       const insideWorkingDirectory =
         !relative.startsWith('..') && !path.isAbsolute(relative);
       if (
         insideWorkingDirectory ||
-        candidate.split(path.sep).includes('node_modules')
-      )
+        inNodeModules(candidate) ||
+        inNodeModules(resolved)
+      ) {
+        excluded = true;
         continue;
-      if (!(await stat(candidate)).isFile()) continue;
-      await access(candidate, constants.X_OK);
-      return candidate;
+      }
+      // 呼び出された名前で動作を変える実行ファイルがあるため、PATHにあるパスのまま起動する
+      return { path: candidate, excluded };
     } catch {
       // 次の候補を調べる
     }
   }
-  return null;
+  return { path: null, excluded };
 }
 
 function runFfmpegProcess(
@@ -114,11 +130,9 @@ function runFfmpegProcess(
     let timedOut = false;
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk: string) => {
-      if (head.length < FFMPEG_STDERR_LIMIT) {
-        head = (head + chunk).slice(0, FFMPEG_STDERR_LIMIT);
-      } else {
-        tail = (tail + chunk).slice(-FFMPEG_STDERR_LIMIT);
-      }
+      const room = FFMPEG_STDERR_LIMIT - head.length;
+      head += chunk.slice(0, room);
+      tail = (tail + chunk.slice(room)).slice(-FFMPEG_STDERR_LIMIT);
     });
     const timer = setTimeout(() => {
       timedOut = true;
@@ -458,8 +472,12 @@ async function convertWithFfmpeg(
   inputFormat: FfmpegInputFormat,
   dependencies: VideoConvertDependencies
 ): Promise<{ bytes: Uint8Array; trimmed: boolean }> {
-  const ffmpegPath = await dependencies.findFfmpeg();
-  if (!ffmpegPath) throw new VideoInputError(FFMPEG_INSTALL_HINT);
+  const { path: ffmpegPath, excluded } = await dependencies.findFfmpeg();
+  if (!ffmpegPath) {
+    throw new VideoInputError(
+      excluded ? FFMPEG_EXCLUDED_HINT : FFMPEG_INSTALL_HINT
+    );
+  }
 
   // 変換の途中のファイルは、本人だけが読める一時ディレクトリに置き、終わったら消す
   const workDirectory = await mkdtemp(

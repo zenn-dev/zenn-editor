@@ -6,8 +6,8 @@ import {
   mkdtemp,
   readdir,
   readFile,
-  realpath,
   rm,
+  symlink,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -30,7 +30,9 @@ const largeMp4 = path.join(fixtures, '1920x1080.mp4');
 
 describe('prepareVideoForUpload', () => {
   let directory: string;
-  let findFfmpeg: ReturnType<typeof vi.fn<() => Promise<string | null>>>;
+  let findFfmpeg: ReturnType<
+    typeof vi.fn<VideoConvertDependencies['findFfmpeg']>
+  >;
   let runFfmpeg: ReturnType<
     typeof vi.fn<VideoConvertDependencies['runFfmpeg']>
   >;
@@ -46,7 +48,10 @@ describe('prepareVideoForUpload', () => {
 
   beforeEach(async () => {
     directory = await mkdtemp(path.join(tmpdir(), 'zenn-video-test-'));
-    findFfmpeg = vi.fn(async () => '/usr/local/bin/ffmpeg');
+    findFfmpeg = vi.fn(async () => ({
+      path: '/usr/local/bin/ffmpeg',
+      excluded: false,
+    }));
     runFfmpeg = vi.fn(async () => ({ code: 1, stderr: '' }));
     dependencies = { findFfmpeg, runFfmpeg };
   });
@@ -184,7 +189,7 @@ describe('prepareVideoForUpload', () => {
     });
 
     test('ffmpegが見つからなければ、導入の方法を案内して変換しない', async () => {
-      findFfmpeg.mockResolvedValue(null);
+      findFfmpeg.mockResolvedValue({ path: null, excluded: false });
 
       const error = await prepareVideoForUpload(largeMp4, dependencies).catch(
         (e) => e
@@ -192,6 +197,23 @@ describe('prepareVideoForUpload', () => {
 
       expect(error).toBeInstanceOf(VideoInputError);
       expect(error.message).toContain('ffmpeg');
+      expect(runFfmpeg).not.toHaveBeenCalled();
+    });
+
+    test('使わなかったffmpegがあれば、未導入とは別の案内をする', async () => {
+      findFfmpeg.mockResolvedValue({ path: null, excluded: false });
+      const notInstalled = await prepareVideoForUpload(
+        largeMp4,
+        dependencies
+      ).catch((e) => e);
+      findFfmpeg.mockResolvedValue({ path: null, excluded: true });
+      const excluded = await prepareVideoForUpload(
+        largeMp4,
+        dependencies
+      ).catch((e) => e);
+
+      expect(excluded).toBeInstanceOf(VideoInputError);
+      expect(excluded.message).not.toBe(notInstalled.message);
       expect(runFfmpeg).not.toHaveBeenCalled();
     });
 
@@ -374,7 +396,7 @@ describe('findFfmpegInPath', () => {
       PATH: [path.join(directory, 'empty'), bin].join(path.delimiter),
     });
 
-    expect(found).toBe(await realpath(expected));
+    expect(found).toEqual({ path: expected, excluded: false });
   });
 
   test('カレントディレクトリや相対パスのディレクトリにあるものは使わない', async () => {
@@ -386,7 +408,7 @@ describe('findFfmpegInPath', () => {
       PATH: ['', '.', 'relative'].join(path.delimiter),
     });
 
-    expect(found).toBeNull();
+    expect(found).toEqual({ path: null, excluded: false });
   });
 
   test('node_modules の中にあるものは使わない', async () => {
@@ -394,7 +416,10 @@ describe('findFfmpegInPath', () => {
     const bin = path.join(directory, 'node_modules', '.bin');
     await executable(bin, name);
 
-    expect(await findFfmpegInPath({ PATH: bin })).toBeNull();
+    expect(await findFfmpegInPath({ PATH: bin })).toEqual({
+      path: null,
+      excluded: true,
+    });
   });
 
   test('作業ディレクトリの中にあるものは、絶対パスで指定されていても使わない', async () => {
@@ -402,11 +427,32 @@ describe('findFfmpegInPath', () => {
     await executable(bin, name);
     vi.spyOn(process, 'cwd').mockReturnValue(directory);
 
-    expect(await findFfmpegInPath({ PATH: bin })).toBeNull();
+    expect(await findFfmpegInPath({ PATH: bin })).toEqual({
+      path: null,
+      excluded: true,
+    });
+  });
+
+  test('PATHのディレクトリが node_modules の中なら、リンク先が外でも使わない', async (context) => {
+    const real = await executable(path.join(directory, 'pkg'), name);
+    const bin = path.join(directory, 'node_modules', '.bin');
+    await mkdir(bin, { recursive: true });
+    try {
+      await symlink(real, path.join(bin, name));
+    } catch {
+      return context.skip();
+    }
+    vi.spyOn(process, 'cwd').mockReturnValue(path.join(directory, 'pkg'));
+
+    const found = await findFfmpegInPath({ PATH: bin });
+
+    expect(found.path).toBeNull();
+    expect(found.excluded).toBe(true);
   });
 
   test('PATHになければ null を返す', async () => {
-    expect(await findFfmpegInPath({ PATH: directory })).toBeNull();
-    expect(await findFfmpegInPath({})).toBeNull();
+    const none = { path: null, excluded: false };
+    expect(await findFfmpegInPath({ PATH: directory })).toEqual(none);
+    expect(await findFfmpegInPath({})).toEqual(none);
   });
 });

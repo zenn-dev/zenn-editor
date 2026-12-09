@@ -369,6 +369,25 @@ describe('fileコマンド', () => {
       expect(process.exitCode).toBe(1);
     });
 
+    test('AI scanが有効なら、動画を読み込む前に終了する', async () => {
+      process.env.ZENN_CLI_AI_SCAN = 'true';
+
+      await exec([
+        'upload',
+        path.join(directory, 'missing.mp4'),
+        '--type',
+        'video',
+        '--confirm-public',
+      ]);
+
+      // 読み込みの失敗ではなく、AI scanに対応していないことを伝える
+      expect(console.error).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.stringContaining('AI scan')
+      );
+      expect(process.exitCode).toBe(1);
+    });
+
     test('AI scanが有効でも、dangerouslyオプションでスキップすればアップロードする', async () => {
       process.env.ZENN_CLI_AI_SCAN = 'true';
       const file = await localFile('demo.mp4', await readFile(videoFixture));
