@@ -481,7 +481,7 @@ export async function deleteImage(id: number) {
   await remove(`/images/${id}`);
 }
 
-export type PublicFileType = 'image' | 'audio';
+export type PublicFileType = 'image' | 'audio' | 'video';
 
 export async function uploadFile(input: {
   type: PublicFileType;

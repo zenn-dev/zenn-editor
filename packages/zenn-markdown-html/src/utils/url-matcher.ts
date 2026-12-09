@@ -162,30 +162,31 @@ export function extractDocswellEmbedUrl(url: string): string | null {
   ).toString();
 }
 
-/** アップロードした音声のパス（配信元からの相対パス） */
+/** アップロードした音声・動画のパス（配信元からの相対パス） */
 const AUDIO_PATH_REGEX = /^\/audio\/[0-9a-f]{32}\.m4a$/;
+const VIDEO_PATH_REGEX = /^\/video\/[0-9a-f]{32}\.mp4$/;
 
 /**
- * Zennにアップロードした音声のURLか判定する
- * アップロード時にしか長さを制限できないため、外部の音声は埋め込めないようにする
+ * Zennにアップロードしたファイルの URL か判定する
  *
- * `audioOrigins` には、許可する配信元をオリジン、またはオリジンとパスの接頭辞で指定する。
+ * `origins` には、許可する配信元をオリジン、またはオリジンとパスの接頭辞で指定する。
  * 文字列の前方一致では `https://audio.example.com.evil.example/` のような URL を
  * 通してしまうため、URL を分解してスキーム・ホスト・パスを比べる。
  * クエリ・フラグメント・認証情報・パスの遡り（`..` や `%2e%2e`）を含む URL は許可しない
  */
-export function isZennAudioUrl(
+function isZennUploadUrl(
   url: string,
-  audioOrigins: readonly string[] = []
+  origins: readonly string[],
+  pathRegex: RegExp
 ): boolean {
   // 型を通らない値（JavaScript から文字列を渡した場合など）は、許可する配信元なしとして扱う
-  if (!Array.isArray(audioOrigins)) return false;
+  if (!Array.isArray(origins)) return false;
 
   const target = parseUrl(url);
   if (!target) return false;
 
-  return audioOrigins.some((audioOrigin) => {
-    const allowed = parseUrl(audioOrigin);
+  return origins.some((origin) => {
+    const allowed = parseUrl(origin);
     if (!allowed) return false;
     if (allowed.protocol !== 'https:' && allowed.protocol !== 'http:') {
       return false;
@@ -194,7 +195,7 @@ export function isZennAudioUrl(
     // 大文字のホスト、既定のポートなど）を受け付けない。`/a/..` のような接頭辞が
     // 意図より広い範囲を許可しないようにする
     const pathPrefix = allowed.pathname.replace(/\/+$/, '');
-    if (audioOrigin.replace(/\/+$/, '') !== `${allowed.origin}${pathPrefix}`)
+    if (origin.replace(/\/+$/, '') !== `${allowed.origin}${pathPrefix}`)
       return false;
 
     if (target.protocol !== allowed.protocol || target.host !== allowed.host)
@@ -202,36 +203,61 @@ export function isZennAudioUrl(
 
     if (!target.pathname.startsWith(`${pathPrefix}/`)) return false;
 
-    const audioPath = target.pathname.slice(pathPrefix.length);
-    if (!AUDIO_PATH_REGEX.test(audioPath)) return false;
+    const filePath = target.pathname.slice(pathPrefix.length);
+    if (!pathRegex.test(filePath)) return false;
 
     // URL の解釈で正規化された部分（`..`、認証情報、空のクエリなど）が無いことを、
     // 入力の文字列と組み立て直した URL が一致することで確かめる
-    return url === `${allowed.origin}${pathPrefix}${audioPath}`;
+    return url === `${allowed.origin}${pathPrefix}${filePath}`;
   });
 }
 
-/** 相対パスで音声を参照できるディレクトリ */
-const LOCAL_AUDIO_PATH_PREFIX = '/files/';
+/**
+ * Zennにアップロードした音声のURLか判定する
+ * アップロード時にしか長さを制限できないため、外部の音声は埋め込めないようにする
+ */
+export function isZennAudioUrl(
+  url: string,
+  audioOrigins: readonly string[] = []
+): boolean {
+  return isZennUploadUrl(url, audioOrigins, AUDIO_PATH_REGEX);
+}
+
+/**
+ * Zennにアップロードした動画のURLか判定する
+ * アップロード時にしか長さや大きさを制限できないため、外部の動画は埋め込めないようにする
+ */
+export function isZennVideoUrl(
+  url: string,
+  videoOrigins: readonly string[] = []
+): boolean {
+  return isZennUploadUrl(url, videoOrigins, VIDEO_PATH_REGEX);
+}
+
+/** 相対パスで音声・動画を参照できるディレクトリ */
+const LOCAL_FILE_PATH_PREFIX = '/files/';
 
 /** 相対パスのセグメントに含められない文字（バックスラッシュ・%・クエリ・フラグメント・制御文字） */
 // eslint-disable-next-line no-control-regex
 const INVALID_LOCAL_PATH_SEGMENT_REGEX = /[\\%?#\u0000-\u001f\u007f]/;
 
 /**
- * `/files/…/<名前>.m4a` の相対パスを検証し、セグメントごとにパーセントエンコードした形を返す。
+ * `/files/…/<名前><拡張子>` の相対パスを検証し、セグメントごとにパーセントエンコードした形を返す。
  * 許可しない形なら null を返す
  *
- * `@[audio](…)` の中身は書いたままの文字列で渡されるため、日本語などのファイル名は
+ * `@[audio](…)` や `@[video](…)` の中身は書いたままの文字列で渡されるため、日本語などのファイル名は
  * そのままでもパーセントエンコードしても書ける。どちらの書き方でも同じ結果になるように、
  * 一度だけデコードして検証し、エンコードし直す。
  * デコード後に `%` が残るパス（二重のエンコード）は、パスを受け取る側とデコードの回数が
  * 食い違わないように許可しない。
  * ファイル名は NFC に正規化する（macOS で作ったファイル名は NFD のことがあるため）
  */
-export function normalizeLocalAudioPath(str: string): string | null {
+function normalizeLocalFilePath(
+  str: string,
+  extension: '.m4a' | '.mp4'
+): string | null {
   if (typeof str !== 'string') return null;
-  if (!str.startsWith(LOCAL_AUDIO_PATH_PREFIX)) return null;
+  if (!str.startsWith(LOCAL_FILE_PATH_PREFIX)) return null;
 
   let decoded: string;
   try {
@@ -242,7 +268,7 @@ export function normalizeLocalAudioPath(str: string): string | null {
 
   // デコードしてからセグメントに分けるため、`%2F` は区切りとして扱われ、
   // `..` や空のセグメントの検査に掛かる
-  const segments = decoded.slice(LOCAL_AUDIO_PATH_PREFIX.length).split('/');
+  const segments = decoded.slice(LOCAL_FILE_PATH_PREFIX.length).split('/');
   const isValid = segments.every(
     (segment) =>
       segment !== '' &&
@@ -251,15 +277,25 @@ export function normalizeLocalAudioPath(str: string): string | null {
       !INVALID_LOCAL_PATH_SEGMENT_REGEX.test(segment)
   );
   if (!isValid) return null;
-  if (!segments[segments.length - 1].endsWith('.m4a')) return null;
+  if (!segments[segments.length - 1].endsWith(extension)) return null;
 
   try {
-    return `${LOCAL_AUDIO_PATH_PREFIX}${segments
+    return `${LOCAL_FILE_PATH_PREFIX}${segments
       .map((segment) => encodeURIComponent(segment.normalize('NFC')))
       .join('/')}`;
   } catch (_) {
     return null; // 対にならないサロゲートなど、エンコードできない文字
   }
+}
+
+/** `/files/…/<名前>.m4a` の相対パスを検証し、`<audio>` の src に出力する形を返す */
+export function normalizeLocalAudioPath(str: string): string | null {
+  return normalizeLocalFilePath(str, '.m4a');
+}
+
+/** `/files/…/<名前>.mp4` の相対パスを検証し、`<video>` の src に出力する形を返す */
+export function normalizeLocalVideoPath(str: string): string | null {
+  return normalizeLocalFilePath(str, '.mp4');
 }
 
 function parseUrl(str: string): URL | null {

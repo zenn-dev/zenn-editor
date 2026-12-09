@@ -173,8 +173,11 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
-/** `files` ディレクトリに置ける音声のサイズの上限 */
-const MAX_LOCAL_AUDIO_BYTES = 640 * 1024;
+/** `files` ディレクトリに置ける音声・動画と、そのサイズの上限 */
+const LOCAL_MEDIA = [
+  { tag: 'audio', maxBytes: 640 * 1024, limitLabel: '640KB' },
+  { tag: 'video', maxBytes: 8 * 1024 * 1024, limitLabel: '8MB' },
+] as const;
 
 export function completeHtml(html: string): string {
   const errorStyle = `data-body-error style="color: var(--c-error); font-weight: 700"`;
@@ -234,65 +237,65 @@ export function completeHtml(html: string): string {
     }
   });
 
-  // `@[audio](/files/…)` で参照した `files` ディレクトリの音声を検証する
-  $('audio').map((i, el) => {
-    const src = el.attribs['src'];
-    if (!src) return;
+  // `@[audio](/files/…)`・`@[video](/files/…)` で参照した `files` ディレクトリのファイルを検証する
+  LOCAL_MEDIA.forEach(({ tag, maxBytes, limitLabel }) =>
+    $(tag).map((i, el) => {
+      const src = el.attribs['src'];
+      if (!src) return;
 
-    // アップロードした音声（URL）はチェックしない
-    if (isUrl(src)) return;
+      // アップロードしたファイル（URL）はチェックしない
+      if (isUrl(src)) return;
 
-    const escapedSrc = escapeHtml(src);
-    // 音声は `<span class="embed-block embed-audio">` の中にあるため、<p> ではなく <span> で表示する
-    const replaceWithError = (message: string) => {
-      $(el).replaceWith(
-        `<span ${errorStyle}><code>${escapedSrc}</code>${message}</span>`
-      );
-    };
+      const escapedSrc = escapeHtml(src);
+      // `<span class="embed-block embed-audio">` などの中にあるため、<p> ではなく <span> で表示する
+      const replaceWithError = (message: string) => {
+        $(el).replaceWith(
+          `<span ${errorStyle}><code>${escapedSrc}</code>${message}</span>`
+        );
+      };
 
-    let decodedSrc: string;
-    try {
-      decodedSrc = decodeURIComponent(src);
-    } catch {
-      replaceWithError('を再生できません。パスが不正です。');
-      return;
-    }
-    // `getWorkingPath` は `..` を含むパス（`a..b.m4a` のようなファイル名も含む）で
-    // プロセスを終了するため使わず、セグメントごとに検証してパスを組み立てる
-    const segments = decodedSrc.split(/[\\/]/).slice(1);
-    if (
-      !decodedSrc.startsWith('/files/') ||
-      segments.some((seg) => seg === '' || seg === '.' || seg === '..')
-    ) {
-      replaceWithError('を再生できません。パスが不正です。');
-      return;
-    }
-    // プレビューサーバーは `.` から始まるファイル・ディレクトリを配信しない
-    if (segments.some((seg) => seg.startsWith('.'))) {
-      replaceWithError(
-        'を再生できません。<code>.</code>から始まる名前のファイルやディレクトリは使えません。'
-      );
-      return;
-    }
+      let decodedSrc: string;
+      try {
+        decodedSrc = decodeURIComponent(src);
+      } catch {
+        replaceWithError('を再生できません。パスが不正です。');
+        return;
+      }
+      // `getWorkingPath` は `..` を含むパス（`a..b.m4a` のようなファイル名も含む）で
+      // プロセスを終了するため使わず、セグメントごとに検証してパスを組み立てる
+      const segments = decodedSrc.split(/[\\/]/).slice(1);
+      if (
+        !decodedSrc.startsWith('/files/') ||
+        segments.some((seg) => seg === '' || seg === '.' || seg === '..')
+      ) {
+        replaceWithError('を再生できません。パスが不正です。');
+        return;
+      }
+      // プレビューサーバーは `.` から始まるファイル・ディレクトリを配信しない
+      if (segments.some((seg) => seg.startsWith('.'))) {
+        replaceWithError(
+          'を再生できません。<code>.</code>から始まる名前のファイルやディレクトリは使えません。'
+        );
+        return;
+      }
 
-    const filepath = path.join(process.cwd(), ...segments);
-    if (!fs.existsSync(filepath) || !fs.statSync(filepath).isFile()) {
-      replaceWithError('にファイルが存在しません。');
-      return;
-    }
+      const filepath = path.join(process.cwd(), ...segments);
+      if (!fs.existsSync(filepath) || !fs.statSync(filepath).isFile()) {
+        replaceWithError('にファイルが存在しません。');
+        return;
+      }
 
-    const fileSize = fs.statSync(filepath).size;
-    if (fileSize > MAX_LOCAL_AUDIO_BYTES) {
-      replaceWithError(
-        `のファイルサイズ（${Math.ceil(
-          fileSize / 1024
-        )} KB）は上限を超えています。ファイルサイズは${
-          MAX_LOCAL_AUDIO_BYTES / 1024
-        }KB以内にしてください。`
-      );
-      return;
-    }
-  });
+      const fileSize = fs.statSync(filepath).size;
+      if (fileSize > maxBytes) {
+        replaceWithError(
+          `のファイルサイズ（${Math.ceil(
+            fileSize / 1024
+          )} KB）は上限を超えています。ファイルサイズは${limitLabel}以内にしてください。`
+        );
+        return;
+      }
+    })
+  );
 
   return $.html();
 }

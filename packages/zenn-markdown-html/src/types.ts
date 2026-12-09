@@ -34,4 +34,25 @@ export type MarkdownOptions = {
    * `audioEmbed` が false の場合は無視する
    */
   audioLocalPaths?: boolean;
+  /**
+   * `@[video](URL)` を `<video>` として表示するか（デフォルト: false）
+   * false の場合は、動画を再生せず URL へのリンクとして出力する
+   */
+  videoEmbed?: boolean;
+  /**
+   * `@[video](URL)` で埋め込みを許可する動画の配信元（デフォルト: なし）
+   * 指定の形は `audioOrigins` と同じ（オリジン、またはオリジンとパスの接頭辞）。
+   * 埋め込めるのは `<配信元>/video/<32桁の16進数（小文字）>.mp4` の形の URL だけで、
+   * クエリやフラグメントが付いた URL は埋め込まない。
+   * `videoEmbed` を有効にしても、ここに配信元を指定しなければ動画は埋め込まれない
+   */
+  videoOrigins?: readonly string[];
+  /**
+   * `@[video](/files/…)` の相対パスを、`<video>` の src にそのまま出力するか（デフォルト: false）
+   * 出力するのは `/files/` から始まり `.mp4` で終わるパスだけで、検証と出力の形は
+   * `audioLocalPaths` と同じ。
+   * 相対パスは呼び出し側で実際の URL に差し替えるか、配信する前提とする。
+   * `videoEmbed` が false の場合は無視する
+   */
+  videoLocalPaths?: boolean;
 };
