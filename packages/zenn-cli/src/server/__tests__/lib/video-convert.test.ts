@@ -364,6 +364,18 @@ describe('buildFfmpegArgs', () => {
     expect(lastScale).toBeGreaterThanOrEqual(0);
     expect(filters.indexOf('setsar=1', lastScale)).toBeGreaterThan(lastScale);
   });
+
+  test('フレームレートの上限は、フィルタの式ではなく出力のオプションで指定する', () => {
+    // fpsフィルターの式は ffmpeg 4.4 では書けず、変換が必ず失敗する
+    const args = buildFfmpegArgs('/tmp/in.mp4', '/tmp/out.mp4', 'mov');
+    const inputIndex = args.indexOf('-i');
+    const fpsmaxIndex = args.indexOf('-fpsmax');
+
+    expect(fpsmaxIndex).toBeGreaterThan(inputIndex);
+    expect(fpsmaxIndex).toBeLessThan(args.length - 2);
+    expect(args[fpsmaxIndex + 1]).toBe('30');
+    expect(args[args.indexOf('-vf') + 1]).not.toMatch(/(^|,)fps=/);
+  });
 });
 
 describe('findFfmpegInPath', () => {
