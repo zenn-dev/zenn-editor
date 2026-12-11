@@ -8,8 +8,8 @@ import { getCliVersion } from './api/cli-version';
 import { historyApiFallback } from './lib/history-fallback';
 import { acceptImageExtensions } from './lib/helper';
 
-/** filesディレクトリから配信する拡張子（画像と音声） */
-const FILES_DIR_EXTENSIONS = [...acceptImageExtensions, '.m4a'];
+/** filesディレクトリから配信する拡張子（画像・音声・動画） */
+const FILES_DIR_EXTENSIONS = [...acceptImageExtensions, '.m4a', '.mp4'];
 
 /**
  * `zenn preview`を起動したディレクトリ直下にある、指定したディレクトリのファイルを返す。
@@ -61,7 +61,7 @@ export function createApp() {
   app.get(`/api/local-info`, getLocalInfo);
 
   // `zenn preview`を起動したディレクトリ直下にあるimagesディレクトリ（画像）と
-  // filesディレクトリ（画像・音声）を配信する
+  // filesディレクトリ（画像・音声・動画）を配信する
   app.get('/images/*splat', serveLocalDirectory('images'));
   app.get('/files/*splat', serveLocalDirectory('files', FILES_DIR_EXTENSIONS));
 
