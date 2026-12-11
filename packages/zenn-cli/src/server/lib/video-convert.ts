@@ -176,8 +176,6 @@ export function buildFfmpegArgs(
     // 偶数への丸めで縦横比がわずかに変わると、ffmpegは画素の縦横比を1:1でない値に書き換える。
     // 出力の画素は必ず正方形にする
     'setsar=1',
-    // 30fpsを超える映像だけ30fpsに間引く。遅れて始まる映像は、先頭のフレームで0秒から埋める
-    "fps=fps='min(30,source_fps)':start_time=0",
   ].join(',');
   return [
     '-hide_banner',
@@ -204,6 +202,10 @@ export function buildFfmpegArgs(
     // 遅れて始まる音声は、先頭を無音で0秒から埋める
     '-af',
     'aresample=async=1:first_pts=0',
+    // 30fpsを超える映像だけ30fpsに間引く。fpsフィルターの式（min(30,source_fps)）は、
+    // ffmpeg 4.4では書けないので、出力のオプションで指定する
+    '-fpsmax',
+    String(MAX_FRAME_RATE),
     '-c:v',
     'libx264',
     '-profile:v',
