@@ -1,4 +1,4 @@
-import { vi, describe, test, expect } from 'vitest';
+import { afterEach, beforeEach, vi, describe, test, expect } from 'vitest';
 import path from 'path';
 import fs from 'fs-extra';
 import supertest from 'supertest';
@@ -421,6 +421,38 @@ describe('/files/*', () => {
     const res = await supertest(app).get('/files/test.m4a').expect(200);
     expect(res.headers['content-type']).toBe('audio/mp4');
     expect(res.headers['x-content-type-options']).toBe('nosniff');
+  });
+
+  describe('動画', () => {
+    const videoPath = path.join(fixturesRootPath, 'files', 'test.mp4');
+    const source = path.join(fixturesRootPath, 'video', 'with-title-1s.mp4');
+
+    beforeEach(() => {
+      fs.copyFileSync(source, videoPath);
+      vi.spyOn(process, 'cwd').mockReturnValue(fixturesRootPath);
+    });
+
+    afterEach(() => {
+      fs.unlinkSync(videoPath);
+    });
+
+    test('files ディレクトリの動画を video/mp4 で返す', async () => {
+      const res = await supertest(app).get('/files/test.mp4').expect(200);
+      expect(res.headers['content-type']).toBe('video/mp4');
+      expect(res.headers['x-content-type-options']).toBe('nosniff');
+      expect(res.headers['accept-ranges']).toBe('bytes');
+    });
+
+    // Safari は、Range に応えない動画を再生しない
+    test('Range リクエストには 206 で一部を返す', async () => {
+      const size = fs.statSync(videoPath).size;
+      const res = await supertest(app)
+        .get('/files/test.mp4')
+        .set('Range', 'bytes=0-1')
+        .expect(206);
+      expect(res.headers['content-range']).toBe(`bytes 0-1/${size}`);
+      expect(res.headers['content-length']).toBe('2');
+    });
   });
 
   test('画像と音声以外の拡張子のファイルは返さない', async () => {
