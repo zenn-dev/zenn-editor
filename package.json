@@ -7,7 +7,7 @@
     "@secretlint/secretlint-rule-preset-recommend": "^13.0.2",
     "npm-run-all2": "^9.0.2",
     "prettier": "^3.6.2",
-    "secretlint": "^13.0.2",
+    "secretlint": "^14.1.0",
     "simple-git-hooks": "^2.13.1",
     "turbo": "^2.5.8"
   },
