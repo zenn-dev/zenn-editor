@@ -155,9 +155,6 @@ importers:
       '@testing-library/react':
         specifier: ^16.3.2
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@types/emoji-regex':
-        specifier: ^9.2.2
-        version: 9.2.2
       '@types/express':
         specifier: ^5.0.3
         version: 5.0.6
@@ -191,9 +188,6 @@ importers:
       dotenv:
         specifier: ^18.0.10
         version: 18.0.10
-      emoji-regex:
-        specifier: ^11.0.0
-        version: 11.0.0
       esbuild:
         specifier: ^0.28.0
         version: 0.28.2
@@ -2052,10 +2046,6 @@ packages:
 
   '@types/dom-webcodecs@0.1.13':
     resolution: {integrity: sha512-O5hkiFIcjjszPIYyUSyvScyvrBoV3NOEEZx/pMlsu44TKzWNkLVBBxnxJz42in5n3QIolYOcBYFCPZZ0h8SkwQ==}
-
-  '@types/emoji-regex@9.2.2':
-    resolution: {integrity: sha512-kg9a3lbO8WyO3LxZAhUtcS7X+u2FwptNcfsMCTsISiv0gV1BqLZlHgkL11XsG9n18t5uSPYtcQk6Zw8g7MbNRQ==}
-    deprecated: This is a stub types definition. emoji-regex provides its own type definitions, so you do not need this installed.
 
   '@types/esrecurse@4.3.1':
     resolution: {integrity: sha512-xJBAbDifo5hpffDBuHl0Y8ywswbiAp/Wi7Y/GtAgSlZyIABppyurxVueOPE8LUQOxdlgi6Zqce7uoEpqNTeiUw==}
@@ -6881,10 +6871,6 @@ snapshots:
       '@types/dom-webcodecs': 0.1.13
 
   '@types/dom-webcodecs@0.1.13': {}
-
-  '@types/emoji-regex@9.2.2':
-    dependencies:
-      emoji-regex: 11.0.0
 
   '@types/esrecurse@4.3.1': {}
 
