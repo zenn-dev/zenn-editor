@@ -155,9 +155,6 @@ importers:
       '@testing-library/react':
         specifier: ^16.3.2
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@types/configstore':
-        specifier: ^8.0.0
-        version: 8.0.0
       '@types/emoji-regex':
         specifier: ^9.2.2
         version: 9.2.2
@@ -2055,10 +2052,6 @@ packages:
 
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
-
-  '@types/configstore@8.0.0':
-    resolution: {integrity: sha512-hEDj/0wiAroOaJ/cOcsU+8wjBwVxuO9vnpe8w/8VqvhESao4uOZL2n05di6sVTcOIqRSvpQkhyjnAjkxwFZt1A==}
-    deprecated: This is a stub types definition. configstore provides its own type definitions, so you do not need this installed.
 
   '@types/connect@3.4.38':
     resolution: {integrity: sha512-K6uROf1LD88uDQqJCktA4yzL1YYAK6NgfsI0v/mTgyPKWsX1CnJ0XPSDhViejru1GcRkLWb8RlzFYJRqGUbaug==}
@@ -6926,10 +6919,6 @@ snapshots:
     dependencies:
       '@types/deep-eql': 4.0.2
       assertion-error: 2.0.1
-
-  '@types/configstore@8.0.0':
-    dependencies:
-      configstore: 8.0.0
 
   '@types/connect@3.4.38':
     dependencies:
