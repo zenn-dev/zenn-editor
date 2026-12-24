@@ -31,7 +31,7 @@ import markdownHtml from 'zenn-markdown-html';
 以下のように Markdown を HTML に変換します。この処理は、Node.js でのみ実行できます。ブラウザで実行するとエラーになることにご注意ください。
 
 ```ts
-const html = markdownHtml(markdown);
+const html = await markdownHtml(markdown);
 ```
 
 取得した HTML を埋め込み親要素のクラス名には`znc`という文字列を指定する必要があります。これは後述の CSS を適用するために必要です。
