@@ -15,6 +15,14 @@ describe('extractYoutubeVideoParametersのテスト', () => {
     ).toEqual({ videoId, start: undefined });
   });
 
+  test('他のパラメータがパーセントエンコードされていても取得できる', () => {
+    expect(
+      extractYoutubeVideoParameters(
+        `https://www.youtube.com/watch?v=${videoId}&t=100s&ab_channel=%E3%83%86%E3%82%B9%E3%83%88`
+      )
+    ).toEqual({ videoId, start: '100' });
+  });
+
   test('秒数のみの t パラメータを取得できる', () => {
     expect(
       extractYoutubeVideoParameters(
