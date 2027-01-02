@@ -65,9 +65,12 @@ export function isDocswellUrl(url: string): boolean {
 }
 
 export function isYoutubeUrl(url: string): boolean {
+  // videoId(v パラメータ)にはパーセントエンコードを許可しない
+  if (/[?&]v=[^?&]*%/.test(url)) return false;
+
   return [
-    /^https?:\/\/youtu\.be\/[\w-]+(?:\?[\w=&-]+)?$/,
-    /^https?:\/\/(?:www\.)?youtube\.com\/watch\?[\w=&-]+$/,
+    /^https?:\/\/youtu\.be\/[\w-]+(?:\?(?:[\w=&-]|%[\da-fA-F]{2})+)?$/,
+    /^https?:\/\/(?:www\.)?youtube\.com\/watch\?(?:[\w=&-]|%[\da-fA-F]{2})+$/,
   ].some((pattern) => pattern.test(url));
 }
 
